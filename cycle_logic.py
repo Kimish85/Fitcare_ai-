@@ -3,7 +3,7 @@ cycle_logic.py
 Handles menstrual cycle phase detection and date calculations.
 """
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Dict, Any
 
 
@@ -139,29 +139,34 @@ PHASE_WORKOUT = {
 
 def get_cycle_phase(last_period_date: date, cycle_length: int = 28) -> Dict[str, Any]:
     """
-    Given the last period start date, compute current cycle day and phase.
-    Returns phase info, day number, and progress percentage.
+    Given the last period start date, compute current cycle day and phase from today's date.
+    Phases: days 1–5 menstrual, 6–13 follicular, 14–16 ovulation, 17+ luteal (through cycle_length).
     """
-    today = date.today()
-    days_since = (today - last_period_date).days
+    if isinstance(last_period_date, datetime):
+        last_period_date = last_period_date.date()
 
-    # Handle future dates
-    if days_since < 0:
-        days_since = 0
+    today = datetime.today().date()
+    days_passed = (today - last_period_date).days
 
-    # Cycle day (1-indexed, wraps around)
-    cycle_day = (days_since % cycle_length) + 1
+    if days_passed < 0:
+        days_passed = 0
 
-    # Determine phase
-    phase_key = "luteal"  # default
-    for key, info in CYCLE_PHASES.items():
-        start, end = info["days"]
-        if start <= cycle_day <= end:
-            phase_key = key
-            break
+    cycle_day = (days_passed % cycle_length) + 1
+
+    if 1 <= cycle_day <= 5:
+        phase_key = "menstrual"
+    elif 6 <= cycle_day <= 13:
+        phase_key = "follicular"
+    elif 14 <= cycle_day <= 16:
+        phase_key = "ovulation"
+    else:
+        phase_key = "luteal"
 
     phase_info = CYCLE_PHASES[phase_key]
     start_day, end_day = phase_info["days"]
+    if phase_key == "luteal":
+        end_day = cycle_length
+
     phase_duration = end_day - start_day + 1
     day_in_phase = cycle_day - start_day + 1
     phase_progress = min(100, int((day_in_phase / phase_duration) * 100))
@@ -175,7 +180,9 @@ def get_cycle_phase(last_period_date: date, cycle_length: int = 28) -> Dict[str,
         "luteal": "menstrual",
     }
     next_phase_key = next_phase_map[phase_key]
-    days_to_next = end_day - cycle_day + 1
+    days_to_next = max(0, end_day - cycle_day + 1)
+
+    days_to_next_period = cycle_length - cycle_day + 1
 
     return {
         "phase_key": phase_key,
@@ -188,6 +195,7 @@ def get_cycle_phase(last_period_date: date, cycle_length: int = 28) -> Dict[str,
         "cycle_progress": cycle_progress,
         "phase_progress": phase_progress,
         "days_to_next": days_to_next,
+        "days_to_next_period": days_to_next_period,
         "next_phase": CYCLE_PHASES[next_phase_key]["name"],
         "diet": PHASE_DIET[phase_key],
         "workout": PHASE_WORKOUT[phase_key],

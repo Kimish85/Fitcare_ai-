@@ -6,19 +6,44 @@ Run with: streamlit run frontend/app.py
 """
 
 import streamlit as st
-import plotly.graph_objects as go
-import plotly.express as px
 import pandas as pd
 import numpy as np
+import plotly.express as px
 import requests
 import json
 from datetime import date, timedelta, datetime
 import sys, os
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from cycle_logic import get_cycle_phase, CYCLE_PHASES
 from recommendation import get_quick_tip, get_hydration_target, get_sleep_recommendation
 from models import predict_pcos_risk
+from utils_ui import render_progress_chart
+
+
+def parse_sleep_hours(value) -> float:
+    """Parse sleep duration from a single number or a range like '7-8'. Returns 7.0 on failure."""
+    default = 7.0
+    if value is None:
+        return default
+    try:
+        s = str(value).strip().replace(" ", "")
+        if not s:
+            return default
+        if "-" in s:
+            parts = [p for p in s.split("-") if p]
+            if len(parts) >= 2:
+                nums = [float(p) for p in parts]
+                return sum(nums) / len(nums)
+            if len(parts) == 1:
+                return float(parts[0])
+            return default
+        return float(s)
+    except (ValueError, TypeError):
+        return default
+
+
 def render_progress_bar(value, max_value, color, label):
     percent = min(value / max_value, 1.0)
 
@@ -115,29 +140,81 @@ h1,h2,h3,h4 { font-family: 'DM Sans', sans-serif; }
     opacity: 0.07;
 }
 
-/* ── KPI Cards ── */
-.kpi-card {
-    background: var(--card);
-    border: 1px solid var(--border);
+/* ── Dashboard analytics KPI strip (above progress chart) ── */
+.dash-kpi-section-title {
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    color: var(--muted);
+    margin-bottom: 0.3rem;
+    font-weight: 600;
+}
+.dash-kpi-section-head {
+    font-size: 1.2rem;
+    font-weight: 700;
+    color: var(--text);
+    margin-bottom: 1rem;
+    letter-spacing: -0.02em;
+}
+.dash-kpi-card {
+    background: linear-gradient(155deg, #12121c 0%, #1a1a26 45%, #16161f 100%);
+    border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 16px;
-    padding: 1.1rem 1.1rem;
+    padding: 1rem 0.85rem 1.1rem;
     text-align: center;
-    min-height: 110px;
+    min-height: 124px;
     display: flex;
     flex-direction: column;
     justify-content: center;
+    align-items: center;
+    box-shadow: 0 10px 32px rgba(0, 0, 0, 0.4);
+    position: relative;
+    overflow: hidden;
+    height: 100%;
 }
-.kpi-value {
-    font-size: 1.7rem;
-    font-weight: 900;
-    line-height: 1.05;
+.dash-kpi-card::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 3px;
+    background: var(--kpi-accent, var(--accent));
 }
-.kpi-label {
-    font-size: 0.78rem;
-    color: var(--muted);
-    margin-top: 0.45rem;
+.dash-kpi-emoji {
+    font-size: 1.2rem;
+    line-height: 1;
+    margin-bottom: 0.25rem;
+    filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.35));
+}
+.dash-kpi-value {
+    font-size: 1.62rem;
+    font-weight: 800;
+    line-height: 1.1;
+    letter-spacing: -0.03em;
+}
+.dash-kpi-label {
+    font-size: 0.8rem;
     font-weight: 600;
-    letter-spacing: 0.01em;
+    color: var(--text);
+    margin-top: 0.4rem;
+}
+.dash-kpi-hint {
+    font-size: 0.68rem;
+    color: var(--muted);
+    margin-top: 0.25rem;
+    font-weight: 500;
+    line-height: 1.35;
+    max-width: 11rem;
+}
+@media (max-width: 1100px) {
+    .dash-kpi-value { font-size: 1.38rem; }
+    .dash-kpi-card { min-height: 112px; padding: 0.9rem 0.65rem 1rem; }
+}
+@media (max-width: 700px) {
+    .dash-kpi-section-head { font-size: 1.05rem; }
+    .dash-kpi-value { font-size: 1.22rem; }
+    .dash-kpi-hint { font-size: 0.64rem; }
 }
 
 /* ── Typography ── */
@@ -333,9 +410,17 @@ def init_session():
         "chat_history": [],
         "workout_done": {},
         "pcos_result": None,
+        "diet_type": "Vegetarian",
+        "diet_weight_goal": "Maintain",
+        "extra_food": [],
+        "pcos_risk": False,
         "weight_log": [],
         "energy_log": [],
         "nav": "🏠 Dashboard",
+        "wo_timer_running": False,
+        "wo_timer_start_ts": 0.0,
+        "wo_timer_elapsed": 0.0,
+        "workout_history": {},
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -357,6 +442,9 @@ def init_session():
 
 
 init_session()
+if isinstance(st.session_state.last_period, datetime):
+    st.session_state.last_period = st.session_state.last_period.date()
+
 if "daily_data" not in st.session_state:
     import pandas as pd
     from datetime import date, timedelta
@@ -372,13 +460,6 @@ if "daily_data" not in st.session_state:
         "water": [round(random.uniform(1.5, 3.5), 1) for _ in range(14)],
         "energy": [random.randint(4, 9) for _ in range(14)]
     })
-
-# Compute cycle info
-cycle_info = get_cycle_phase(st.session_state.last_period, st.session_state.cycle_length)
-phase_key = cycle_info["phase_key"]
-phase_name = cycle_info["phase_name"]
-phase_color = cycle_info["color"]
-
 
 # ─── Sidebar ──────────────────────────────────────────────────────────────────
 
@@ -396,13 +477,38 @@ with st.sidebar:
     </div>
     """, unsafe_allow_html=True)
 
-    # Current phase indicator
+    st.markdown(
+        "<div style='font-size:0.7rem;color:#8888aa;text-transform:uppercase;letter-spacing:0.08em;margin-bottom:0.4rem'>"
+        "Cycle (updates automatically)</div>",
+        unsafe_allow_html=True,
+    )
+    _lp = st.date_input(
+        "Last period started",
+        value=st.session_state.last_period,
+        max_value=datetime.today().date(),
+        key="fitcare_last_period",
+    )
+    _cl = st.slider(
+        "Cycle length (days)",
+        21,
+        35,
+        st.session_state.cycle_length,
+        key="fitcare_cycle_length",
+    )
+    st.session_state.last_period = _lp
+    st.session_state.cycle_length = _cl
+
+    cycle_info = get_cycle_phase(_lp, _cl)
+    phase_color = cycle_info["color"]
+    phase_name = cycle_info["phase_name"]
+
     st.markdown(f"""
     <div style='background:{phase_color}18; border:1px solid {phase_color}44; border-radius:12px;
                 padding:0.75rem 1rem; margin-bottom:1.2rem; text-align:center;'>
         <div style='font-size:1.5rem'>{cycle_info["emoji"]}</div>
-        <div style='font-size:0.8rem; font-weight:600; color:{phase_color}'>{phase_name} Phase</div>
-        <div style='font-size:0.7rem; color:#8888aa'>Day {cycle_info["cycle_day"]} of {st.session_state.cycle_length}</div>
+        <div style='font-size:0.8rem; font-weight:600; color:{phase_color}'>Current phase: {phase_name}</div>
+        <div style='font-size:0.7rem; color:#8888aa'>Today is day {cycle_info["cycle_day"]} of {st.session_state.cycle_length}</div>
+        <div style='font-size:0.65rem; color:#8888aa;margin-top:4px'>Next period in ~{cycle_info["days_to_next_period"]} days</div>
     </div>
     """, unsafe_allow_html=True)
 
@@ -450,6 +556,14 @@ with st.sidebar:
             st.success("✓ Key saved")
         else:
             st.caption("Add key to enable AI chat")
+
+
+phase_key = cycle_info["phase_key"]
+phase_name = cycle_info["phase_name"]
+phase_color = cycle_info["color"]
+st.session_state.cycle_day = cycle_info["cycle_day"]
+st.session_state.current_phase_key = cycle_info["phase_key"]
+st.session_state.days_to_next_period = cycle_info["days_to_next_period"]
 
 
 # ─── Helper functions ──────────────────────────────────────────────────────────
@@ -511,85 +625,6 @@ def update_data(new_steps: int, new_calories: int, new_water: float, new_energy:
     df = df.sort_values("date").drop_duplicates(subset=["date"], keep="last").tail(14).reset_index(drop=True)
     st.session_state.daily_data = df
 
-def plot_trends(df: pd.DataFrame) -> go.Figure:
-    if df is None or df.empty:
-        df = generate_dummy_data(14)
-
-    fig = go.Figure()
-
-    fig.add_trace(
-        go.Scatter(
-            x=df["date"],
-            y=df["steps"],
-            mode="lines+markers",
-            name="Steps",
-            line=dict(width=3, color="#4FC3F7"),
-            marker=dict(size=7),
-            hovertemplate="Date: %{x}<br>Steps: %{y}<extra></extra>",
-        )
-    )
-
-    fig.add_trace(
-        go.Scatter(
-            x=df["date"],
-            y=df["calories"],
-            mode="lines+markers",
-            name="Calories",
-            line=dict(width=3, color="#FF8A65"),
-            marker=dict(size=7),
-            hovertemplate="Date: %{x}<br>Calories: %{y}<extra></extra>",
-        )
-    )
-
-    fig.add_trace(
-        go.Scatter(
-            x=df["date"],
-            y=df["water"],
-            mode="lines+markers",
-            name="Water (L)",
-            line=dict(width=3, color="#81C784"),
-            marker=dict(size=7),
-            hovertemplate="Date: %{x}<br>Water: %{y} L<extra></extra>",
-        )
-    )
-
-    fig.add_trace(
-        go.Scatter(
-            x=df["date"],
-            y=df["energy"],
-            mode="lines+markers",
-            name="Energy",
-            line=dict(width=3, color="#BA68C8"),
-            marker=dict(size=7),
-            hovertemplate="Date: %{x}<br>Energy: %{y}/10<extra></extra>",
-        )
-    )
-
-    # Improve readability on dark UI
-    fig.update_traces(line=dict(width=3))
-    fig.update_layout(
-        title="Last 14 Days Progress",
-        template="plotly_dark",
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        hovermode="x unified",
-        font=dict(color="white"),
-        margin=dict(l=0, r=0, t=30, b=0),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
-        xaxis=dict(
-            title="Date",
-            tickformat="%b %d",
-            showgrid=True,
-            gridcolor="rgba(255,255,255,0.08)",
-        ),
-        yaxis=dict(
-            title="Values",
-            showgrid=True,
-            gridcolor="rgba(255,255,255,0.08)",
-        ),
-    )
-
-    return fig
 def stat_card(icon, value, unit, label, color):
     return f"""
     <div style="
@@ -608,6 +643,39 @@ def stat_card(icon, value, unit, label, color):
         </div>
     </div>
     """
+
+
+def render_dashboard_kpi_strip(
+    avg_steps: int,
+    avg_calories: int,
+    sleep_score: float,
+    energy_level: int,
+) -> None:
+    """High-level KPI row above the Last 14 Days chart."""
+    st.markdown(
+        "<div class='dash-kpi-section-title'>Analytics</div>"
+        "<div class='dash-kpi-section-head'>Key metrics</div>",
+        unsafe_allow_html=True,
+    )
+    c1, c2, c3, c4 = st.columns(4, gap="large")
+    specs = [
+        ("👟", f"{avg_steps:,}", "Average Steps", "14-day rolling average", "#60a5fa"),
+        ("🔥", f"{avg_calories:,} kcal", "Average Calories", "14-day rolling average", "#f59e0b"),
+        ("😴", f"{sleep_score:g}/10", "Sleep Score", "Derived from sleep target", "#34d399"),
+        ("⚡", f"{energy_level}/10", "Energy Level", "Today's score", "#c084fc"),
+    ]
+    for col, (emoji, val, label, hint, accent) in zip((c1, c2, c3, c4), specs):
+        with col:
+            st.markdown(
+                f"<div class='dash-kpi-card' style='--kpi-accent: {accent};'>"
+                f"<span class='dash-kpi-emoji'>{emoji}</span>"
+                f"<div class='dash-kpi-value' style='color: {accent};'>{val}</div>"
+                f"<div class='dash-kpi-label'>{label}</div>"
+                f"<div class='dash-kpi-hint'>{hint}</div>"
+                f"</div>",
+                unsafe_allow_html=True,
+            )
+    st.markdown("<div style='height:0.25rem'></div>", unsafe_allow_html=True)
 
 
 # ─── PAGE: DASHBOARD ──────────────────────────────────────────────────────────
@@ -668,9 +736,9 @@ def page_dashboard():
                 st.session_state.steps,
                 st.session_state.calories_burned,
                 st.session_state.hydration_ml / 1000,
-                st.session_state.energy_level
+                st.session_state.energy_level,
             )
-    st.success("Today's stats updated.")
+            st.success("Today's stats updated.")
 
     with col_right:
         st.markdown("<div class='fit-card'>", unsafe_allow_html=True)
@@ -680,7 +748,7 @@ def page_dashboard():
         <div style='text-align:center;padding:1rem 0'>
             <div style='font-size:3rem'>{cycle_info["emoji"]}</div>
             <div style='font-size:1.3rem;font-weight:700;color:{phase_color};margin:4px 0'>{phase_name}</div>
-            <div style='font-size:0.8rem;color:#8888aa'>Day {cycle_info["cycle_day"]} of {st.session_state.cycle_length}</div>
+            <div style='font-size:0.8rem;color:#8888aa'>Today is day {cycle_info["cycle_day"]} of {st.session_state.cycle_length}</div>
         </div>
         """, unsafe_allow_html=True)
 
@@ -703,7 +771,7 @@ def page_dashboard():
 
         st.markdown("</div>", unsafe_allow_html=True)
 
-    # KPI summary cards (above trend chart)
+    # KPI analytics strip (above Last 14 Days chart)
     if "daily_data" not in st.session_state or st.session_state.daily_data.empty:
         st.session_state.daily_data = generate_dummy_data(14)
 
@@ -712,125 +780,143 @@ def page_dashboard():
 
     # Sleep Score is derived from recommended sleep hours (no actual sleep log exists)
     sleep_hours = sleep["hours"] if "sleep" in locals() and sleep else get_sleep_recommendation(phase_key)["hours"]
-    sleep_score = round(min(max((float(sleep_hours) / 8.0) * 10.0, 0.0), 10.0), 1)
+    sleep_score = round(min(max((parse_sleep_hours(sleep_hours) / 8.0) * 10.0, 0.0), 10.0), 1)
 
-    kpi_cols = st.columns(4)
-    with kpi_cols[0]:
-        st.markdown(
-            f"<div class='kpi-card'><div class='kpi-value' style='color: #60a5fa;'>{avg_steps:,}</div><div class='kpi-label'>Average Steps</div></div>",
-            unsafe_allow_html=True,
-        )
-    with kpi_cols[1]:
-        st.markdown(
-            f"<div class='kpi-card'><div class='kpi-value' style='color: #f59e0b;'>{avg_calories:,} kcal</div><div class='kpi-label'>Average Calories</div></div>",
-            unsafe_allow_html=True,
-        )
-    with kpi_cols[2]:
-        st.markdown(
-            f"<div class='kpi-card'><div class='kpi-value' style='color: #34d399;'>{sleep_score}/10</div><div class='kpi-label'>Sleep Score</div></div>",
-            unsafe_allow_html=True,
-        )
-    with kpi_cols[3]:
-        st.markdown(
-            f"<div class='kpi-card'><div class='kpi-value' style='color: #c084fc;'>{st.session_state.energy_level}/10</div><div class='kpi-label'>Energy Level</div></div>",
-            unsafe_allow_html=True,
-        )
-
-    # Analytics mini chart
-    st.markdown("<div class='fit-card'>", unsafe_allow_html=True)
-    st.markdown("<div class='section-title'>📈 Last 14 Days Progress</div>", unsafe_allow_html=True)
-
-    df = pd.DataFrame(st.session_state.weight_log)
-    df_e = pd.DataFrame(st.session_state.energy_log)
-    df["date"] = pd.to_datetime(df["date"])
-    df_e["date"] = pd.to_datetime(df_e["date"])
-
-    fig = go.Figure()
-    fig.add_trace(go.Scatter(
-        x=df["date"], y=df["weight"], name="Weight (kg)",
-        line=dict(color="#c084fc", width=2.5), mode="lines+markers",
-        marker=dict(size=5), yaxis="y1"
-    ))
-    fig.add_trace(go.Bar(
-        x=df_e["date"], y=df_e["energy"], name="Energy",
-        marker_color="rgba(96,165,250,0.3)", yaxis="y2"
-    ))
-    fig.update_traces(line=dict(width=3), selector=dict(type="scatter"))
-    fig.update_layout(
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(color="white", family="DM Sans"),
-        height=220, margin=dict(l=0, r=0, t=30, b=0),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02,
-                    bgcolor="rgba(0,0,0,0)", font=dict(color="#e8e8f0")),
-        xaxis=dict(showgrid=False, zeroline=False, color="#8888aa"),
-        yaxis=dict(showgrid=True, gridcolor="rgba(255,255,255,0.05)", color="#8888aa", title="kg"),
-        yaxis2=dict(overlaying="y", side="right", showgrid=False, color="#8888aa", title="energy"),
-        hovermode="x unified",
+    render_dashboard_kpi_strip(
+        avg_steps,
+        avg_calories,
+        sleep_score,
+        st.session_state.energy_level,
     )
-    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+
+    st.markdown("<div class='fit-card'>", unsafe_allow_html=True)
+    st.subheader("Last 14 Days Progress")
+    chart_df = st.session_state.daily_data.copy()
+    chart_df["date"] = pd.to_datetime(chart_df["date"])
+    render_progress_chart(chart_df)
     st.markdown("</div>", unsafe_allow_html=True)
 
 
 # ─── PAGE: CYCLE TRACKER ──────────────────────────────────────────────────────
 
+_CYCLE_UI_COLORS = {
+    "menstrual": "#f472b6",
+    "follicular": "#a855f7",
+    "ovulation": "#22c55e",
+    "luteal": "#f97316",
+}
+
+_CYCLE_PHASE_TIPS = {
+    "menstrual": "Rest, hydrate, and keep meals light 🌸",
+    "follicular": "Great time to start new goals 💪",
+    "ovulation": "Peak energy — go for intense workouts ⚡",
+    "luteal": "Slow down and focus on recovery 🌿",
+}
+
+
 def page_cycle():
     st.markdown("<div class='page-title'>🌙 Cycle Tracker</div>", unsafe_allow_html=True)
-    st.markdown("<div class='page-subtitle'>Track your menstrual cycle and get phase-specific insights</div>", unsafe_allow_html=True)
+    st.markdown(
+        "<div class='page-subtitle'>Live cycle intelligence — updates daily from your last period & today’s date</div>",
+        unsafe_allow_html=True,
+    )
+
+    cd = cycle_info["cycle_day"]
+    clen = st.session_state.cycle_length
+    pk = cycle_info["phase_key"]
+    ui_color = _CYCLE_UI_COLORS.get(pk, phase_color)
+    tip = _CYCLE_PHASE_TIPS.get(pk, cycle_info["description"])
+    days_left = max(0, clen - cd)
+    period_line = (
+        f"Next period in <b>{days_left} days</b>"
+        if days_left > 0
+        else "Next period <b>starting soon</b> — listen to your body"
+    )
+    cycle_progress_f = min(1.0, max(0.0, cd / clen))
 
     col1, col2 = st.columns([2, 3])
 
     with col1:
         st.markdown("<div class='fit-card'>", unsafe_allow_html=True)
-        st.markdown("<div class='section-title'>Cycle Settings</div>", unsafe_allow_html=True)
-        last_period = st.date_input("Last period started", st.session_state.last_period,
-                                    max_value=date.today())
-        cycle_len = st.slider("Cycle length (days)", 21, 35, st.session_state.cycle_length)
-
-        if st.button("Update Cycle Info"):
-            st.session_state.last_period = last_period
-            st.session_state.cycle_length = cycle_len
-            st.rerun()
-
+        st.markdown("<div class='section-title'>At a glance</div>", unsafe_allow_html=True)
+        m1, m2, m3 = st.columns(3)
+        with m1:
+            st.metric("Cycle day", f"{cd} / {clen}")
+        with m2:
+            st.metric("Phase", cycle_info["phase_name"])
+        with m3:
+            st.metric("Next phase", f"{cycle_info['days_to_next']}d")
+        st.caption(
+            f"~{cycle_info['days_to_next_period']} days until next period start · "
+            "Adjust last period & length in the **sidebar** anytime."
+        )
         st.markdown("</div>", unsafe_allow_html=True)
 
-        # Phase descriptions
         st.markdown("<div class='fit-card'>", unsafe_allow_html=True)
-        st.markdown("<div class='section-title'>All Phases</div>", unsafe_allow_html=True)
-        for pk, pinfo in CYCLE_PHASES.items():
-            is_current = pk == phase_key
+        st.markdown("<div class='section-title'>Phase map</div>", unsafe_allow_html=True)
+        for phase_k, pinfo in CYCLE_PHASES.items():
+            is_current = phase_k == pk
             border_style = f"border-left: 3px solid {pinfo['color']};"
-            bg = f"background:{pinfo['color']}15;" if is_current else ""
-            st.markdown(f"""
-            <div style='{bg}{border_style}border-radius:8px;padding:0.7rem;margin-bottom:0.5rem;'>
-                <div style='font-size:0.85rem;font-weight:600;color:{pinfo["color"]}'>
-                    {pinfo["emoji"]} {pinfo["name"]}
-                    {"<span style='font-size:0.7rem;background:{};color:white;padding:2px 8px;border-radius:100px;margin-left:6px'>Current</span>".format(pinfo["color"]) if is_current else ""}
+            bg = f"background:{pinfo['color']}12;" if is_current else ""
+            d0, d1 = pinfo["days"]
+            if phase_k == "luteal":
+                d1 = clen
+            badge = (
+                f"<span style='font-size:0.65rem;background:{pinfo['color']};color:white;"
+                f"padding:2px 8px;border-radius:100px;margin-left:6px'>You are here</span>"
+                if is_current
+                else ""
+            )
+            st.markdown(
+                f"""
+            <div style='{bg}{border_style}border-radius:12px;padding:0.75rem;margin-bottom:0.5rem;
+                        border:1px solid rgba(255,255,255,0.06);'>
+                <div style='font-size:0.88rem;font-weight:600;color:{pinfo["color"]}'>
+                    {pinfo["emoji"]} {pinfo["name"]}{badge}
                 </div>
-                <div style='font-size:0.75rem;color:#8888aa;margin-top:2px'>Days {pinfo["days"][0]}-{pinfo["days"][1]}</div>
+                <div style='font-size:0.72rem;color:#8888aa;margin-top:4px'>Typical days {d0}–{d1}</div>
             </div>
-            """, unsafe_allow_html=True)
+            """,
+                unsafe_allow_html=True,
+            )
         st.markdown("</div>", unsafe_allow_html=True)
 
     with col2:
-        # Current phase hero
-        st.markdown(f"""
-        <div style='background:linear-gradient(135deg,{phase_color}20,{phase_color}08);
-                    border:1px solid {phase_color}44;border-radius:20px;padding:2rem;
-                    text-align:center;margin-bottom:1rem;'>
-            <div style='font-size:4rem'>{cycle_info["emoji"]}</div>
-            <div style='font-size:1.8rem;font-weight:700;color:{phase_color};margin:0.5rem 0'>{phase_name} Phase</div>
-            <div style='font-size:0.9rem;color:#e8e8f0;max-width:400px;margin:0 auto;line-height:1.6'>{cycle_info["description"]}</div>
-            <div style='margin-top:1.5rem;display:flex;justify-content:center;gap:2rem;'>
-                <div><div style='font-size:1.5rem;font-weight:700;color:{phase_color}'>{cycle_info["cycle_day"]}</div>
-                     <div style='font-size:0.75rem;color:#8888aa'>Cycle Day</div></div>
-                <div><div style='font-size:1.5rem;font-weight:700;color:{phase_color}'>{cycle_info["days_to_next"]}</div>
-                     <div style='font-size:0.75rem;color:#8888aa'>Days to Next Phase</div></div>
-                <div><div style='font-size:1.5rem;font-weight:700;color:{phase_color}'>{cycle_info["cycle_progress"]}%</div>
-                     <div style='font-size:0.75rem;color:#8888aa'>Cycle Complete</div></div>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
+        st.markdown(
+            f"""
+<div style="
+    padding: 1.6rem 1.35rem;
+    border-radius: 20px;
+    background: linear-gradient(145deg, #1e1b4b 0%, #312e81 55%, #1e1b4b 100%);
+    text-align: center;
+    margin-top: 0;
+    border: 1px solid rgba(199, 210, 254, 0.12);
+    box-shadow: 0 18px 40px rgba(0,0,0,0.35);
+">
+    <div style="font-size:3.2rem;line-height:1;margin-bottom:0.35rem;">{cycle_info["emoji"]}</div>
+    <h2 style="color:{ui_color};margin:0 0 0.35rem 0;font-size:1.65rem;font-weight:800;
+               letter-spacing:-0.02em;font-family: 'DM Sans', sans-serif;">
+        {cycle_info["phase_name"]} phase
+    </h2>
+    <p style="color:#e2e8f0;margin:0.4rem 0;font-size:0.98rem;line-height:1.5;">
+        Today is Day <b style="color:#fff;">{cd}</b> of your <b style="color:#fff;">{clen}</b>-day cycle
+    </p>
+    <p style="color:#94a3b8;margin:0 0 0.5rem 0;font-size:0.9rem;">
+        {period_line}
+    </p>
+    <p style="color:#a5b4fc;margin:0;font-size:0.82rem;line-height:1.5;opacity:0.95;">
+        {cycle_info["description"]}
+    </p>
+</div>
+""",
+            unsafe_allow_html=True,
+        )
+
+        st.markdown("<div style='margin:0.85rem 0 0.35rem 0;font-size:0.75rem;color:#8888aa'>Cycle progress</div>", unsafe_allow_html=True)
+        st.progress(cycle_progress_f)
+        st.caption(f"{cycle_info['cycle_progress']}% through this cycle · next: **{cycle_info['next_phase']}** in **{cycle_info['days_to_next']}** days")
+
+        st.info(f"💜 **Insight:** {tip}")
 
         # Phase tabs
         tab1, tab2 = st.tabs(["🥗 Diet Recommendations", "🏋️ Workout Recommendations"])
@@ -870,125 +956,459 @@ def page_cycle():
 
 # ─── PAGE: DIET PLANNER ────────────────────────────────────────────────────────
 
+INDIAN_DIET_DATA = {
+    "Vegetarian": {
+        "Breakfast": [
+            ("Poha", 250),
+            ("Upma", 300),
+            ("Oats", 200),
+            ("Banana + Milk", 200),
+            ("Paratha + Curd", 350),
+        ],
+        "Lunch": [
+            ("Roti + Dal + Sabzi", 500),
+            ("Rice + Rajma", 550),
+            ("Khichdi + Curd", 450),
+        ],
+        "Dinner": [
+            ("Roti + Sabzi", 400),
+            ("Vegetable Soup", 200),
+            ("Light Khichdi", 350),
+        ],
+        "Snacks": [
+            ("Roasted Chana", 150),
+            ("Peanuts", 180),
+            ("Fruit", 100),
+            ("Makhana", 120),
+        ],
+    },
+    "Vegan": {
+        "Breakfast": [
+            ("Poha", 250),
+            ("Upma", 300),
+            ("Fruit Bowl", 200),
+            ("Oats", 200),
+        ],
+        "Lunch": [
+            ("Roti + Dal + Sabzi", 500),
+            ("Rice + Chole", 550),
+        ],
+        "Dinner": [
+            ("Khichdi", 350),
+            ("Vegetable Soup", 200),
+        ],
+        "Snacks": [
+            ("Makhana", 120),
+            ("Peanuts", 180),
+            ("Fruit", 100),
+        ],
+    },
+    "Non-Vegetarian": {
+        "Breakfast": [
+            ("Boiled Eggs + Toast", 300),
+            ("Omelette", 250),
+            ("Egg Sandwich", 350),
+        ],
+        "Lunch": [
+            ("Chicken Curry + Roti", 600),
+            ("Rice + Egg Curry", 550),
+        ],
+        "Dinner": [
+            ("Grilled Chicken + Veggies", 450),
+            ("Egg Bhurji + Roti", 400),
+        ],
+        "Snacks": [
+            ("Boiled Eggs", 150),
+            ("Peanuts", 180),
+        ],
+    },
+}
+
+_MEAL_EMOJI = {"Breakfast": "🍳", "Lunch": "🍛", "Dinner": "🍲", "Snacks": "🍎"}
+
+
+def _diet_pcos_risk_active() -> bool:
+    if st.session_state.get("pcos_risk"):
+        return True
+    pr = st.session_state.get("pcos_result")
+    if not pr:
+        return False
+    cat = str(pr.get("risk_category", ""))
+    return cat in ("Moderate", "High") or float(pr.get("risk_percentage", 0)) >= 40.0
+
+
 def page_diet():
     st.markdown("<div class='page-title'>🥗 Diet Planner</div>", unsafe_allow_html=True)
-    st.markdown("<div class='page-subtitle'>Personalized nutrition tailored to your cycle phase</div>", unsafe_allow_html=True)
+    st.markdown(
+        "<div class='page-subtitle'>Indian options, weight goals, cycle-aware macros & PCOS-smart guidance</div>",
+        unsafe_allow_html=True,
+    )
 
-    diet = cycle_info["diet"]
+    diet_type = st.session_state.get("diet_type", "Vegetarian")
+    if diet_type not in INDIAN_DIET_DATA:
+        diet_type = "Vegetarian"
+        st.session_state.diet_type = diet_type
 
-    # Macro overview
-    col1, col2, col3, col4 = st.columns(4)
-    macros = diet["macros"]
-    with col1:
-        st.markdown(stat_card("🔥", diet["calories"], " kcal", "Daily Target", "#f59e0b"), unsafe_allow_html=True)
-    with col2:
-        st.markdown(stat_card("💪", macros["protein"], "g", "Protein", "#60a5fa"), unsafe_allow_html=True)
-    with col3:
-        st.markdown(stat_card("🌾", macros["carbs"], "g", "Carbohydrates", "#34d399"), unsafe_allow_html=True)
-    with col4:
-        st.markdown(stat_card("🥑", macros["fat"], "g", "Healthy Fats", "#f472b6"), unsafe_allow_html=True)
+    pcos_risk_flag = bool(st.session_state.get("pcos_risk", False))
+    pcos_risk = pcos_risk_flag or _diet_pcos_risk_active()
+    phase_diet = cycle_info["diet"]
+    phase_cal_suggest = int(phase_diet.get("calories", 2000))
 
-    st.markdown("<div style='height:1rem'></div>", unsafe_allow_html=True)
+    goal_options = ["Weight Loss", "Maintain", "Weight Gain"]
+    _gw = st.session_state.get("diet_weight_goal", "Maintain")
+    if _gw not in goal_options:
+        _gw = "Maintain"
+    goal_idx = goal_options.index(_gw)
 
-    col_left, col_right = st.columns([3, 2])
+    top1, top2, top3 = st.columns([1.15, 1.15, 1])
+    with top1:
+        choice = st.selectbox(
+            "Your diet type",
+            ["Vegetarian", "Vegan", "Non-Vegetarian"],
+            index=["Vegetarian", "Vegan", "Non-Vegetarian"].index(diet_type)
+            if diet_type in ("Vegetarian", "Vegan", "Non-Vegetarian")
+            else 0,
+            key="diet_planner_type",
+        )
+        st.session_state.diet_type = choice
+    with top2:
+        goal = st.selectbox(
+            "What is your goal?",
+            goal_options,
+            index=goal_idx,
+            key="diet_weight_goal_select",
+        )
+        st.session_state.diet_weight_goal = goal
+    with top3:
+        st.markdown(
+            f"<div style='margin-top:1.65rem;font-size:0.85rem;color:#8888aa'>Cycle: "
+            f"<strong style='color:{phase_color}'>{phase_name}</strong><br>"
+            f"Phase kcal hint: <strong style='color:#a78bfa'>{phase_cal_suggest}</strong></div>",
+            unsafe_allow_html=True,
+        )
 
-    with col_left:
+    if goal == "Weight Loss":
+        calorie_goal = 1500
+    elif goal == "Maintain":
+        calorie_goal = 2000
+    else:
+        calorie_goal = 2500
+
+    if goal == "Weight Loss":
+        st.info("Focus on low-calorie, high-fiber foods — dal, vegetables, whole grains, and lean protein.")
+    elif goal == "Weight Gain":
+        st.info("Focus on high-protein and calorie-dense foods — add nuts, dairy or plant protein, and extra roti/rice as needed.")
+
+    if "extra_food" not in st.session_state:
+        st.session_state.extra_food = []
+
+    selected_diet = INDIAN_DIET_DATA[st.session_state.diet_type]
+    total_items = 0
+    checked_items = 0
+    total_calories = 0
+
+    col_log, col_ctx = st.columns([1.65, 1])
+
+    with col_log:
         st.markdown("<div class='fit-card'>", unsafe_allow_html=True)
-        st.markdown(f"<div class='section-title'>Today's Meal Plan · <span style='color:{phase_color}'>{phase_name} Phase</span></div>", unsafe_allow_html=True)
-        st.markdown(f"<div style='font-size:0.85rem;color:#8888aa;margin-bottom:1rem'>Focus: {diet['focus']}</div>", unsafe_allow_html=True)
+        st.markdown(
+            "<div class='section-title'>Log today’s Indian meals</div>",
+            unsafe_allow_html=True,
+        )
+        st.caption("Tick what you ate — calories add up automatically.")
 
-        meal_icons = {"breakfast": "☀️", "lunch": "🌤️", "snack": "🍎", "dinner": "🌙"}
-        for meal_time, meal_desc in diet["meals"].items():
-            name_part = meal_desc.split(" (")[0]
-            cal_part = meal_desc.split("(")[-1].replace(")", "") if "(" in meal_desc else ""
-            st.markdown(f"""
-            <div class='meal-card'>
-                <div style='display:flex;justify-content:space-between;align-items:flex-start'>
-                    <div>
-                        <div class='meal-time'>{meal_icons.get(meal_time, "🍽️")} {meal_time.upper()}</div>
-                        <div class='meal-name'>{name_part}</div>
-                    </div>
-                    <div style='text-align:right'>
-                        <div style='font-size:0.9rem;font-weight:600;color:#f59e0b'>{cal_part}</div>
-                    </div>
-                </div>
-            </div>
-            """, unsafe_allow_html=True)
+        for meal, items in selected_diet.items():
+            emoji = _MEAL_EMOJI.get(meal, "🍽️")
+            st.markdown(f"<div style='height:0.75rem'></div>", unsafe_allow_html=True)
+            st.subheader(f"{emoji} {meal}")
+
+            for idx, (food, cal) in enumerate(items):
+                total_items += 1
+                key = f"diet_chk_{st.session_state.diet_type}_{meal}_{idx}"
+                if st.checkbox(f"{food} ({cal} kcal)", key=key):
+                    checked_items += 1
+                    total_calories += cal
+
+        progress = checked_items / total_items if total_items > 0 else 0
+        st.markdown("<div style='margin-top:1rem'></div>", unsafe_allow_html=True)
+        st.markdown("**Plan completion**", unsafe_allow_html=False)
+        st.progress(progress)
+        st.caption(f"{checked_items} of {total_items} items completed")
+
+        if checked_items == total_items and total_items > 0:
+            st.markdown(
+                """
+    <div style='background:rgba(34,197,94,0.15); padding:20px; border-radius:12px; text-align:center;
+                border:1px solid rgba(34,197,94,0.35); margin-top:0.75rem;'>
+
+    <h3 style='margin:0 0 0.5rem 0;color:#86efac;'>🎉 Today's goal accomplished!</h3>
+
+    <p style='color:#aaa;margin:0;line-height:1.5;'>
+    Great job! You logged every item on your plan today 💪
+    </p>
+
+    </div>
+    """,
+                unsafe_allow_html=True,
+            )
+        elif progress > 0.5:
+            st.info("You're doing great! Keep going 💜")
+        elif progress > 0:
+            st.warning("Good start! Stay consistent 🚀")
+
+        st.markdown("<div style='height:1rem'></div>", unsafe_allow_html=True)
+        st.markdown("### ➕ Add what you ate", unsafe_allow_html=True)
+        cf1, cf2, cf3 = st.columns([2, 1, 1])
+        with cf1:
+            custom_food = st.text_input("Food name", placeholder="e.g. Masala dosa", key="diet_custom_name")
+        with cf2:
+            custom_calories = st.number_input("Calories", min_value=0, max_value=5000, value=0, step=50, key="diet_custom_cal")
+        with cf3:
+            st.markdown("<div style='height:1.75rem'></div>", unsafe_allow_html=True)
+            if st.button("Add food", key="diet_add_custom"):
+                if custom_food and custom_food.strip():
+                    st.session_state.extra_food.append((custom_food.strip(), int(custom_calories)))
+                    st.rerun()
+
+        if st.session_state.extra_food and st.button("Clear custom items", key="diet_clear_extra"):
+            st.session_state.extra_food = []
+            st.rerun()
+
+        for food, cal in st.session_state.extra_food:
+            total_calories += cal
+            st.markdown(f"• **{food}** — {cal} kcal", unsafe_allow_html=False)
 
         st.markdown("</div>", unsafe_allow_html=True)
 
-    with col_right:
-        st.markdown("<div class='fit-card'>", unsafe_allow_html=True)
-        st.markdown("<div class='section-title'>Macro Distribution</div>", unsafe_allow_html=True)
-        st.markdown(f"""
-        <div style='margin-top:0.9rem;display:grid;grid-template-columns:1fr;gap:0.4rem'>
-            <div style='display:flex;justify-content:space-between;gap:1rem'>
-                <span style='color:#8888aa'>Protein</span>
-                <span style='font-weight:700;color:#60a5fa'>{macros["protein"]} g</span>
-            </div>
-            <div style='display:flex;justify-content:space-between;gap:1rem'>
-                <span style='color:#8888aa'>Carbs</span>
-                <span style='font-weight:700;color:#34d399'>{macros["carbs"]} g</span>
-            </div>
-            <div style='display:flex;justify-content:space-between;gap:1rem'>
-                <span style='color:#8888aa'>Fat</span>
-                <span style='font-weight:700;color:#f472b6'>{macros["fat"]} g</span>
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
+        remaining = calorie_goal - total_calories
+        st.markdown("### 📊 Daily summary")
+        st.caption(f"Target for **{goal}**: **{calorie_goal}** kcal / day")
+        m1, m2 = st.columns(2)
+        with m1:
+            st.metric("Calories consumed", f"{total_calories} kcal")
+        with m2:
+            st.metric("Remaining", f"{remaining} kcal")
 
+        if pcos_risk:
+            st.warning("⚠️ PCOS risk detected — see tailored food guidance below.")
+            st.markdown(
+                """
+    <div style='background:rgba(168,85,247,0.15); padding:20px; border-radius:12px;
+                border:1px solid rgba(168,85,247,0.35); margin-top:0.35rem;'>
+
+    <h4 style='margin:0 0 0.5rem 0;color:#e9d5ff;'>Recommended for you</h4>
+
+    <p style='color:#aaa;line-height:1.55;font-size:0.9rem;margin:0;'>
+    ✔ Low glycemic foods (dal, oats, vegetables)<br>
+    ✔ High protein (eggs, paneer, legumes — match your diet type)<br>
+    ✔ Avoid sugar & processed food<br>
+    ✔ Healthy fats (nuts, seeds)
+    </p>
+
+    </div>
+    """,
+                unsafe_allow_html=True,
+            )
+
+        if total_calories < calorie_goal:
+            st.success(
+                f"You’ve consumed {total_calories} kcal. You can still eat {remaining} kcal."
+            )
+        elif total_calories == calorie_goal:
+            st.info("Perfect! You met your daily goal.")
+        else:
+            extra = total_calories - calorie_goal
+            st.warning(f"You exceeded your goal by {extra} kcal.")
+
+    with col_ctx:
+        st.markdown("<div class='fit-card'>", unsafe_allow_html=True)
+        st.markdown(
+            f"<div class='section-title'>Phase focus · {phase_name}</div>",
+            unsafe_allow_html=True,
+        )
+        st.markdown(f"**{phase_diet['focus']}**")
+        st.caption(f"Suggested calories this phase: ~{phase_cal_suggest} kcal")
+        macros = phase_diet["macros"]
+        st.markdown(
+            f"<div style='font-size:0.82rem;color:#8888aa;margin-top:0.5rem'>"
+            f"P <strong style='color:#60a5fa'>{macros['protein']}g</strong> · "
+            f"C <strong style='color:#34d399'>{macros['carbs']}g</strong> · "
+            f"F <strong style='color:#f472b6'>{macros['fat']}g</strong></div>",
+            unsafe_allow_html=True,
+        )
         st.markdown("</div>", unsafe_allow_html=True)
 
-        # Foods to eat/avoid
         st.markdown("<div class='fit-card'>", unsafe_allow_html=True)
-        st.markdown("<div class='section-title'>✅ Foods to Prioritize</div>", unsafe_allow_html=True)
-        for food in diet["foods"]:
-            st.markdown(f"<div style='font-size:0.87rem;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.05)'>• {food}</div>", unsafe_allow_html=True)
-
-        st.markdown("<div class='section-title' style='margin-top:1rem'>❌ Limit or Avoid</div>", unsafe_allow_html=True)
-        for food in diet["avoid"]:
-            st.markdown(f"<div style='font-size:0.87rem;color:#f87171;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.05)'>• {food}</div>", unsafe_allow_html=True)
+        st.markdown("<div class='section-title'>✅ Prioritise this week</div>", unsafe_allow_html=True)
+        for food in phase_diet["foods"][:6]:
+            st.markdown(
+                f"<div style='font-size:0.86rem;padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.06)'>• {food}</div>",
+                unsafe_allow_html=True,
+            )
+        st.markdown("<div class='section-title' style='margin-top:0.75rem'>❌ Ease off</div>", unsafe_allow_html=True)
+        for food in phase_diet["avoid"]:
+            st.markdown(
+                f"<div style='font-size:0.86rem;color:#fca5a5;padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.06)'>• {food}</div>",
+                unsafe_allow_html=True,
+            )
         st.markdown("</div>", unsafe_allow_html=True)
 
-        # Hydration
         hydration_target = get_hydration_target(phase_key, st.session_state.weight)
-        st.markdown(f"""
+        st.markdown(
+            f"""
         <div class='fit-card'>
-            <div class='section-title'>💧 Hydration Target</div>
-            <div style='font-size:1.5rem;font-weight:700;color:#34d399'>{hydration_target} ml</div>
-            <div style='font-size:0.8rem;color:#8888aa'>≈ {round(hydration_target/250)} glasses of water</div>
+            <div class='section-title'>💧 Hydration</div>
+            <div style='font-size:1.45rem;font-weight:700;color:#34d399'>{hydration_target} ml</div>
+            <div style='font-size:0.8rem;color:#8888aa'>≈ {round(hydration_target/250)} glasses</div>
         </div>
-        """, unsafe_allow_html=True)
+        """,
+            unsafe_allow_html=True,
+        )
+
+        if not pcos_risk and not st.session_state.get("pcos_result"):
+            st.caption("Complete **PCOS Risk** in the sidebar for tailored low-GI guidance.")
+
+
+def format_workout_timer(seconds: float) -> str:
+    """MM:SS display for workout timer."""
+    s = max(0.0, float(seconds))
+    mins = int(s // 60)
+    secs = int(s % 60)
+    return f"{mins:02d}:{secs:02d}"
+
+
+def _energy_workout_band(energy: int) -> tuple[str, str, list[tuple[str, str, str]]]:
+    """Band key, label, and (name, duration, type) rows for 1–10 energy slider."""
+    if energy <= 3:
+        return (
+            "low",
+            "Gentle & restorative",
+            [
+                ("Stretching", "10 min", "flexibility"),
+                ("Light Yoga", "15 min", "flexibility"),
+                ("Breathing Exercises", "5 min", "mindfulness"),
+            ],
+        )
+    if energy <= 7:
+        return (
+            "med",
+            "Moderate movement",
+            [
+                ("Brisk Walking", "20 min", "cardio"),
+                ("Bodyweight Workout", "15 min", "strength"),
+                ("Yoga Flow", "15 min", "flexibility"),
+            ],
+        )
+    return (
+        "high",
+        "Higher intensity",
+        [
+            ("HIIT Cardio", "20 min", "cardio"),
+            ("Strength Training", "25 min", "strength"),
+            ("Core Workout", "15 min", "strength"),
+        ],
+    )
+
+
+def _plotly_workout_chart_layout(fig):
+    fig.update_layout(
+        template="plotly_dark",
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(color="white", family="DM Sans"),
+        margin=dict(l=0, r=0, t=40, b=0),
+    )
+    return fig
+
+
+def _render_workout_progress_charts():
+    st.markdown("<div class='fit-card'>", unsafe_allow_html=True)
+    st.markdown("<div class='section-title'>📈 Workout completion</div>", unsafe_allow_html=True)
+    st.caption("Built from your exercise checkboxes — daily and weekly views like your diet analytics.")
+
+    hist = st.session_state.get("workout_history") or {}
+    records = [
+        {"date": d, "completed": int(v.get("completed", 0)), "total": int(v.get("total", 0))}
+        for d, v in hist.items()
+    ]
+    if not records:
+        st.info("Complete today’s exercises to start your chart — check back after you log a few sessions.")
+        st.markdown("</div>", unsafe_allow_html=True)
+        return
+
+    df = pd.DataFrame(records)
+    df["date"] = pd.to_datetime(df["date"])
+    df = df.sort_values("date")
+
+    tab_d, tab_w = st.tabs(["📅 Daily trend", "📊 Last 7 days"])
+    with tab_d:
+        fig = px.line(
+            df,
+            x="date",
+            y="completed",
+            markers=True,
+            title="Daily exercises completed",
+            labels={"completed": "Completed", "date": "Date"},
+        )
+        fig.update_traces(line=dict(width=3))
+        _plotly_workout_chart_layout(fig)
+        st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+
+    with tab_w:
+        df_w = df.tail(7)
+        fig2 = px.bar(
+            df_w,
+            x="date",
+            y="completed",
+            title="Last 7 days — completed count",
+            labels={"completed": "Completed", "date": "Date"},
+        )
+        _plotly_workout_chart_layout(fig2)
+        st.plotly_chart(fig2, use_container_width=True, config={"displayModeBar": False})
+
+    st.markdown("</div>", unsafe_allow_html=True)
 
 
 # ─── PAGE: WORKOUT PLANNER ────────────────────────────────────────────────────
 
 def page_workout():
     st.markdown("<div class='page-title'>🏋️ Workout Planner</div>", unsafe_allow_html=True)
-    st.markdown("<div class='page-subtitle'>Adaptive workouts aligned with your cycle phase and energy</div>", unsafe_allow_html=True)
+    st.markdown(
+        "<div class='page-subtitle'>Energy-based sessions, cycle context, timer & charts — aligned with Diet Planner</div>",
+        unsafe_allow_html=True,
+    )
 
-    workout = cycle_info["workout"]
+    phase_workout = cycle_info["workout"]
 
-    # Energy selector
-    col1, col2 = st.columns([3, 1])
-    with col1:
-        energy = st.slider("⚡ How's your energy today?", 1, 10, st.session_state.energy_level,
-                           help="Workout suggestions adapt to your energy level")
+    col_e1, col_e2 = st.columns([3, 1])
+    with col_e1:
+        energy = st.slider(
+            "⚡ How's your energy today? (1–10)",
+            1,
+            10,
+            st.session_state.energy_level,
+            help="Your workout list updates instantly based on this score",
+        )
         st.session_state.energy_level = energy
-    with col2:
-        intensity_color = "#34d399" if energy >= 7 else ("#f59e0b" if energy >= 4 else "#f87171")
-        st.markdown(f"""
+    with col_e2:
+        intensity_color = "#34d399" if energy >= 8 else ("#f59e0b" if energy >= 4 else "#f87171")
+        st.markdown(
+            f"""
         <div style='background:{intensity_color}18;border:1px solid {intensity_color}44;border-radius:12px;
                     padding:0.75rem;text-align:center;margin-top:1rem'>
             <div style='font-size:1.3rem;font-weight:700;color:{intensity_color}'>{energy}/10</div>
-            <div style='font-size:0.75rem;color:#8888aa'>{"High 🚀" if energy>=7 else "Medium 💪" if energy>=4 else "Low 🌙"}</div>
+            <div style='font-size:0.75rem;color:#8888aa'>{"High 🚀" if energy >= 8 else "Medium 💪" if energy >= 4 else "Low 🌙"}</div>
         </div>
-        """, unsafe_allow_html=True)
+        """,
+            unsafe_allow_html=True,
+        )
+
+    band_key, band_label, energy_plan = _energy_workout_band(energy)
 
     if energy <= 3:
-        st.warning("⚡ Low energy detected — consider doing just 1-2 lighter exercises today. Listen to your body!")
+        st.warning("⚡ Low energy — gentle stretching, yoga, and breathwork are perfect today.")
     elif energy >= 8:
-        st.success("🔥 High energy! Great day to push yourself — consider adding extra sets.")
+        st.success("🔥 High energy — you’re cleared for HIIT, strength, and core work if it feels good.")
 
     st.markdown("<div style='height:0.5rem'></div>", unsafe_allow_html=True)
 
@@ -996,63 +1416,119 @@ def page_workout():
 
     with col1:
         st.markdown("<div class='fit-card'>", unsafe_allow_html=True)
-        st.markdown(f"<div class='section-title'>Today's Workout · <span style='color:{phase_color}'>{workout['focus']}</span></div>", unsafe_allow_html=True)
-        st.markdown(f"<div style='font-size:0.83rem;color:#8888aa;margin-bottom:1rem'>Intensity: <strong style='color:#e8e8f0'>{workout['intensity']}</strong> · Phase: {phase_name}</div>", unsafe_allow_html=True)
+        st.markdown(
+            f"<div class='section-title'>Today’s plan · <span style='color:{phase_color}'>{band_label}</span></div>",
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            f"<div style='font-size:0.83rem;color:#8888aa;margin-bottom:1rem'>"
+            f"<strong style='color:#e8e8f0'>{phase_name} phase</strong> · Cycle focus: {phase_workout['focus']} · "
+            f"Typical intensity: {phase_workout['intensity']}</div>",
+            unsafe_allow_html=True,
+        )
 
         total_done = 0
         type_icons = {"cardio": "🏃", "strength": "💪", "flexibility": "🧘", "mindfulness": "🧠", "recovery": "🛁", "power": "⚡"}
         type_colors = {"cardio": "#60a5fa", "strength": "#f472b6", "flexibility": "#34d399",
                        "mindfulness": "#c084fc", "recovery": "#fbbf24", "power": "#f87171"}
 
-        for i, ex in enumerate(workout["exercises"]):
-            key = f"workout_{phase_key}_{i}"
-            if key not in st.session_state.workout_done:
-                st.session_state.workout_done[key] = False
-
+        n_plan = len(energy_plan)
+        for i, (ex_name, duration, ex_type) in enumerate(energy_plan):
+            chk_key = f"wo_chk_{band_key}_{i}"
             col_check, col_info = st.columns([1, 10])
             with col_check:
-                done = st.checkbox("", value=st.session_state.workout_done[key], key=f"chk_{key}")
-                st.session_state.workout_done[key] = done
+                done = st.checkbox("", key=chk_key)
             with col_info:
-                c = type_colors.get(ex["type"], "#8888aa")
-                ico = type_icons.get(ex["type"], "🏃")
-                opacity = "0.5" if done else "1"
+                c = type_colors.get(ex_type, "#8888aa")
+                ico = type_icons.get(ex_type, "🏃")
+                opacity = "0.55" if done else "1"
                 text_dec = "line-through" if done else "none"
-                st.markdown(f"""
+                st.markdown(
+                    f"""
                 <div style='opacity:{opacity};transition:opacity 0.2s'>
-                    <div style='display:flex;align-items:center;gap:8px'>
-                        <span style='font-weight:600;text-decoration:{text_dec}'>{ico} {ex["name"]}</span>
+                    <div style='display:flex;align-items:center;gap:8px;flex-wrap:wrap'>
+                        <span style='font-weight:600;text-decoration:{text_dec}'>{ico} {ex_name}</span>
                         <span style='background:{c}20;color:{c};font-size:0.7rem;font-weight:600;
-                                     padding:2px 10px;border-radius:100px'>{ex["type"]}</span>
-                        {"<span style='color:#34d399;font-size:0.8rem'>✓ Done!</span>" if done else ""}
+                                     padding:2px 10px;border-radius:100px'>{ex_type}</span>
+                        {"<span style='color:#34d399;font-size:0.8rem'>✅ Done!</span>" if done else ""}
                     </div>
-                    <div style='font-size:0.8rem;color:#8888aa'>⏱️ {ex["duration"]}</div>
+                    <div style='font-size:0.8rem;color:#8888aa'>⏱️ {duration}</div>
                 </div>
-                """, unsafe_allow_html=True)
+                """,
+                    unsafe_allow_html=True,
+                )
             if done:
                 total_done += 1
 
-        # Progress
-        pct = int(total_done / len(workout["exercises"]) * 100)
-        st.markdown(f"""
+        pct = int(total_done / n_plan * 100) if n_plan else 0
+        st.markdown(
+            f"""
         <div style='margin-top:1rem'>
             <div style='display:flex;justify-content:space-between;font-size:0.85rem;margin-bottom:4px'>
-                <span style='color:#8888aa'>Workout Progress</span>
-                <span style='font-weight:600'>{total_done}/{len(workout["exercises"])} complete</span>
+                <span style='color:#8888aa'>Session progress</span>
+                <span style='font-weight:600'>{total_done}/{n_plan} complete</span>
             </div>
             <div style='background:#1e1e2a;border-radius:8px;height:10px;overflow:hidden'>
                 <div style='height:100%;width:{pct}%;background:linear-gradient(90deg,#7c3aed,#a855f7);
                             border-radius:8px;transition:width 0.5s ease'></div>
             </div>
         </div>
-        """, unsafe_allow_html=True)
+        """,
+            unsafe_allow_html=True,
+        )
 
-        if pct == 100:
-            st.success("🎉 Amazing! You completed your full workout today!")
+        if total_done == n_plan and n_plan > 0:
+            st.success("💪 Great job! You've completed today's workout!")
+
+        today_s = date.today().strftime("%Y-%m-%d")
+        if "workout_history" not in st.session_state:
+            st.session_state.workout_history = {}
+        st.session_state.workout_history[today_s] = {"completed": total_done, "total": n_plan}
 
         st.markdown("</div>", unsafe_allow_html=True)
 
     with col2:
+        st.markdown("<div class='fit-card'>", unsafe_allow_html=True)
+        st.markdown("### ⏱ Workout timer", unsafe_allow_html=True)
+        st.caption("Start, pause, and reset — timer state is separate from your exercise checkboxes.")
+
+        display_time = float(st.session_state.wo_timer_elapsed)
+        if st.session_state.wo_timer_running:
+            display_time += time.time() - float(st.session_state.wo_timer_start_ts)
+
+        st.markdown(
+            f"""
+<h2 style='text-align:center; color:#c084fc; margin:0.35rem 0 0.75rem 0; font-size:2.4rem;
+           font-variant-numeric: tabular-nums; letter-spacing:0.04em;'>
+{format_workout_timer(display_time)}
+</h2>
+""",
+            unsafe_allow_html=True,
+        )
+
+        tc1, tc2, tc3 = st.columns(3)
+        with tc1:
+            if st.button("▶ Start", key="wo_timer_start", use_container_width=True):
+                if not st.session_state.wo_timer_running:
+                    st.session_state.wo_timer_running = True
+                    st.session_state.wo_timer_start_ts = time.time()
+        with tc2:
+            if st.button("⏸ Pause", key="wo_timer_pause", use_container_width=True):
+                if st.session_state.wo_timer_running:
+                    st.session_state.wo_timer_elapsed += time.time() - float(
+                        st.session_state.wo_timer_start_ts
+                    )
+                    st.session_state.wo_timer_running = False
+                    st.rerun()
+        with tc3:
+            if st.button("🔁 Reset", key="wo_timer_reset", use_container_width=True):
+                st.session_state.wo_timer_running = False
+                st.session_state.wo_timer_start_ts = 0.0
+                st.session_state.wo_timer_elapsed = 0.0
+                st.rerun()
+
+        st.markdown("</div>", unsafe_allow_html=True)
+
         # Weekly plan overview
         st.markdown("<div class='fit-card'>", unsafe_allow_html=True)
         st.markdown("<div class='section-title'>📅 Weekly Overview</div>", unsafe_allow_html=True)
@@ -1093,6 +1569,12 @@ def page_workout():
             <div style='font-size:0.8rem;color:#8888aa'>Based on energy level {energy}/10</div>
         </div>
         """, unsafe_allow_html=True)
+
+    _render_workout_progress_charts()
+
+    if st.session_state.wo_timer_running:
+        time.sleep(1)
+        st.rerun()
 
 
 # ─── PAGE: PCOS RISK ──────────────────────────────────────────────────────────
@@ -1143,6 +1625,7 @@ def page_pcos():
                 mood_swings=mood, cramp_severity=cramps
             )
             st.session_state.pcos_result = result
+            st.session_state.pcos_risk = result["risk_category"] in ("Moderate", "High")
 
         st.markdown("</div>", unsafe_allow_html=True)
 
@@ -1375,13 +1858,42 @@ def page_analytics():
 
     tab1, tab2, tab3 = st.tabs(["📊 Weight & Energy", "🌙 Cycle Analytics", "💧 Wellness Metrics"])
 
-    df = pd.DataFrame(st.session_state.weight_log)
+    df_w = pd.DataFrame(st.session_state.weight_log)
     df_e = pd.DataFrame(st.session_state.energy_log)
-    df["date"] = pd.to_datetime(df["date"])
-    df_e["date"] = pd.to_datetime(df_e["date"])
+    if not df_w.empty:
+        df_w = df_w.copy()
+        df_w["date"] = pd.to_datetime(df_w["date"])
+    if not df_e.empty:
+        df_e = df_e.copy()
+        df_e["date"] = pd.to_datetime(df_e["date"])
 
     with tab1:
-        st.markdown("<div class='section-title'>📈 Last 14 Days Progress</div>", unsafe_allow_html=True)
+        st.markdown("<div class='section-title'>Weight & energy logs</div>", unsafe_allow_html=True)
+        st.caption("The 14-day steps, calories, water, and energy chart lives on the **Dashboard**.")
+        c1, c2 = st.columns(2)
+        with c1:
+            st.markdown("**Weight log**")
+            st.dataframe(df_w, use_container_width=True, hide_index=True)
+        with c2:
+            st.markdown("**Energy log**")
+            st.dataframe(df_e, use_container_width=True, hide_index=True)
+
+    with tab2:
+        st.markdown("<div class='section-title'>Cycle snapshot</div>", unsafe_allow_html=True)
+        st.markdown(
+            f"**{phase_name}** · Today is day {cycle_info['cycle_day']} of {st.session_state.cycle_length} · "
+            f"{cycle_info['days_to_next']} days until **{cycle_info['next_phase']}** phase.",
+            unsafe_allow_html=False,
+        )
+        st.progress(cycle_info["cycle_progress"] / 100)
+        st.markdown(cycle_info["description"])
+
+    with tab3:
+        st.markdown("<div class='section-title'>Daily wellness (stored history)</div>", unsafe_allow_html=True)
+        if "daily_data" in st.session_state and not st.session_state.daily_data.empty:
+            st.dataframe(st.session_state.daily_data, use_container_width=True, hide_index=True)
+        else:
+            st.info("No daily wellness history yet. Save stats on the Dashboard to populate this table.")
 # ─── PAGE: PROFILE ────────────────────────────────────────────────────────────
 
 def page_profile():
@@ -1446,6 +1958,8 @@ def page_profile():
         st.session_state.diet_preference = diet_preference
         st.session_state.last_period = last_period
         st.session_state.cycle_length = cycle_length
+        st.session_state.fitcare_last_period = last_period
+        st.session_state.fitcare_cycle_length = cycle_length
 
         # ✅ FLAG FOR MESSAGE
         st.session_state.profile_updated = True
