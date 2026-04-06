@@ -421,6 +421,10 @@ def init_session():
         "wo_timer_start_ts": 0.0,
         "wo_timer_elapsed": 0.0,
         "workout_history": {},
+        "is_authenticated": False,
+        "auth_view": "landing",
+        "users": {},
+        "current_user_email": "",
     }
     for k, v in defaults.items():
         if k not in st.session_state:
@@ -460,6 +464,196 @@ if "daily_data" not in st.session_state:
         "water": [round(random.uniform(1.5, 3.5), 1) for _ in range(14)],
         "energy": [random.randint(4, 9) for _ in range(14)]
     })
+
+
+def render_auth_gate():
+    st.markdown(
+        """
+    <style>
+    /* Keep auth screens compact and reduce scrolling feel */
+    section.main > div {max-width: 980px; padding-top: 1rem;}
+    [data-testid="stAppViewContainer"] {overflow-x: hidden;}
+    .auth-hero {
+        text-align: center;
+        padding: 0.8rem 0 0.6rem 0;
+        margin-bottom: 0.55rem;
+    }
+    .auth-title {
+        font-family: Playfair Display, serif;
+        font-size: 2.1rem;
+        font-weight: 700;
+        background: linear-gradient(135deg, #c084fc, #f472b6);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+    }
+    .auth-subtitle {font-size: 0.92rem; color: #9a9abc; margin-top: 0.25rem;}
+    .auth-card {
+        background: #1a1a26;
+        border: 1px solid rgba(255,255,255,0.08);
+        border-radius: 16px;
+        padding: 0.95rem 1rem;
+    }
+    .auth-card-soft {
+        background: linear-gradient(135deg, rgba(124,58,237,0.16), rgba(244,114,182,0.1));
+        border: 1px solid rgba(192,132,252,0.28);
+        border-radius: 16px;
+        padding: 1rem 1.05rem;
+    }
+    .auth-muted {color:#a8a8c2; font-size:0.9rem; line-height:1.6;}
+    .landing-shell {
+        background: radial-gradient(circle at 20% 20%, rgba(168,85,247,0.18), transparent 45%),
+                    radial-gradient(circle at 80% 20%, rgba(244,114,182,0.14), transparent 45%),
+                    #121220;
+        border: 1px solid rgba(255,255,255,0.08);
+        border-radius: 20px;
+        padding: 1.25rem;
+    }
+    .landing-title {
+        font-size: 1.35rem;
+        font-weight: 700;
+        color: #f3f0ff;
+        margin-bottom: 0.35rem;
+    }
+    .landing-sub {
+        color: #c9c5de;
+        font-size: 0.92rem;
+        line-height: 1.65;
+    }
+    .feature-card {
+        background: rgba(26,26,38,0.86);
+        border: 1px solid rgba(255,255,255,0.08);
+        border-radius: 14px;
+        padding: 0.85rem 0.9rem;
+        min-height: 92px;
+    }
+    .feature-title {font-size:0.86rem;font-weight:700;color:#efeaff;}
+    .feature-copy {font-size:0.78rem;color:#9f9bb8;margin-top:0.2rem;line-height:1.45;}
+    </style>
+    """,
+        unsafe_allow_html=True,
+    )
+
+    st.markdown(
+        """
+    <div class='auth-hero'>
+        <div style='font-size:3rem;line-height:1'>💜</div>
+        <div class='auth-title'>FitCare AI</div>
+        <div class='auth-subtitle'>Your personalized women’s health dashboard</div>
+    </div>
+    """,
+        unsafe_allow_html=True,
+    )
+
+    if st.session_state.auth_view == "landing":
+        st.markdown(
+            """
+        <div class='landing-shell'>
+            <div class='landing-title'>Welcome to your intelligent wellness space</div>
+            <div class='landing-sub'>
+                FitCare AI helps you align cycle health, nutrition, and training in one focused dashboard.
+                Start with your account to unlock personalized daily guidance.
+            </div>
+        </div>
+        """,
+            unsafe_allow_html=True,
+        )
+        st.markdown("<div style='height:0.55rem'></div>", unsafe_allow_html=True)
+        a1, a2, a3 = st.columns(3)
+        with a1:
+            st.markdown(
+                "<div class='feature-card'><div class='feature-title'>🌙 Cycle-aware insights</div>"
+                "<div class='feature-copy'>Phase-based suggestions that adapt daily.</div></div>",
+                unsafe_allow_html=True,
+            )
+        with a2:
+            st.markdown(
+                "<div class='feature-card'><div class='feature-title'>🥗 Smarter planning</div>"
+                "<div class='feature-copy'>Personalized diet and workout flow built for consistency.</div></div>",
+                unsafe_allow_html=True,
+            )
+        with a3:
+            st.markdown(
+                "<div class='feature-card'><div class='feature-title'>📈 Real progress tracking</div>"
+                "<div class='feature-copy'>Track completion, charts, and daily momentum at a glance.</div></div>",
+                unsafe_allow_html=True,
+            )
+        st.markdown("<div style='height:0.55rem'></div>", unsafe_allow_html=True)
+        c1, c2 = st.columns(2)
+        with c1:
+            if st.button("🔐 Sign In", use_container_width=True, key="auth_go_signin"):
+                st.session_state.auth_view = "signin"
+                st.rerun()
+        with c2:
+            if st.button("📝 Sign Up", use_container_width=True, key="auth_go_signup"):
+                st.session_state.auth_view = "signup"
+                st.rerun()
+        return
+
+    outer_l, outer_c, outer_r = st.columns([1, 1.35, 1])
+    with outer_c:
+        signup_name = ""
+        if st.session_state.auth_view == "signup":
+            signup_name = st.text_input("Name", placeholder="Your full name", key="auth_signup_name")
+        email = st.text_input("Email", placeholder="you@example.com", key="auth_email")
+        password = st.text_input(
+            "Create Password" if st.session_state.auth_view == "signup" else "Password",
+            type="password",
+            key="auth_password",
+        )
+
+        if st.session_state.auth_view == "signup":
+            confirm = st.text_input("Confirm Password", type="password", key="auth_password_confirm")
+            if st.button("Create account", use_container_width=True, key="auth_signup_btn"):
+                if not signup_name or not email or not password:
+                    st.error("Name, email and password are required.")
+                elif password != confirm:
+                    st.error("Passwords do not match.")
+                elif email in st.session_state.users:
+                    st.warning("Account already exists. Please sign in.")
+                else:
+                    st.session_state.users[email] = {
+                        "name": signup_name.strip(),
+                        "password": password,
+                    }
+                    st.session_state.is_authenticated = True
+                    st.session_state.current_user_email = email
+                    st.session_state.name = signup_name.strip()
+                    st.session_state.nav = "🏠 Dashboard"
+                    st.success("Account created successfully.")
+                    st.rerun()
+        else:
+            if st.button("Sign in", use_container_width=True, key="auth_signin_btn"):
+                user_record = st.session_state.users.get(email)
+                valid_login = False
+                if isinstance(user_record, dict):
+                    valid_login = user_record.get("password") == password
+                else:
+                    # Backward compatibility for older in-session plain password values.
+                    valid_login = user_record == password
+
+                if valid_login:
+                    st.session_state.is_authenticated = True
+                    st.session_state.current_user_email = email
+                    if isinstance(user_record, dict) and user_record.get("name"):
+                        st.session_state.name = user_record["name"]
+                    st.session_state.nav = "🏠 Dashboard"
+                    st.success("Signed in successfully.")
+                    st.rerun()
+                else:
+                    st.error("Invalid credentials. Please try again.")
+
+        if st.session_state.auth_view == "signin":
+            if st.button("Need an account? Sign Up", key="auth_switch_signup"):
+                st.session_state.auth_view = "signup"
+                st.rerun()
+        else:
+            if st.button("Already have an account? Sign In", key="auth_switch_signin"):
+                st.session_state.auth_view = "signin"
+                st.rerun()
+
+if not st.session_state.is_authenticated:
+    render_auth_gate()
+    st.stop()
 
 # ─── Sidebar ──────────────────────────────────────────────────────────────────
 
@@ -519,8 +713,6 @@ with st.sidebar:
                    label_visibility="collapsed")
     st.session_state.nav = nav
 
-    st.markdown("---")
-
     # Quick stats
     st.markdown("<div style='font-size:0.7rem;color:#8888aa;text-transform:uppercase;letter-spacing:0.08em;margin-bottom:0.5rem'>Today's Snapshot</div>", unsafe_allow_html=True)
     st.markdown(f"""
@@ -545,18 +737,13 @@ with st.sidebar:
     """, unsafe_allow_html=True)
 
     st.markdown("---")
+    if st.button("🚪 Logout", use_container_width=True, key="auth_logout"):
+        st.session_state.is_authenticated = False
+        st.session_state.auth_view = "landing"
+        st.session_state.current_user_email = ""
+        st.rerun()
 
-    # API Key input
-    with st.expander("🔑 OpenAI API Key"):
-        api_key = st.text_input("API Key", value=st.session_state.api_key,
-                                type="password", label_visibility="collapsed",
-                                placeholder="sk-...")
-        st.session_state.api_key = api_key
-        if api_key:
-            st.success("✓ Key saved")
-        else:
-            st.caption("Add key to enable AI chat")
-
+    st.markdown("---")
 
 phase_key = cycle_info["phase_key"]
 phase_name = cycle_info["phase_name"]
@@ -837,8 +1024,16 @@ def page_cycle():
     col1, col2 = st.columns([2, 3])
 
     with col1:
-        st.markdown("<div class='fit-card'>", unsafe_allow_html=True)
-        st.markdown("<div class='section-title'>At a glance</div>", unsafe_allow_html=True)
+        st.markdown("""
+<div style="
+    padding: 25px;
+    border-radius: 20px;
+    background: linear-gradient(135deg, #1e1b4b, #312e81);
+    text-align: center;
+    margin-top: 20px;
+">
+""", unsafe_allow_html=True)
+        st.markdown("## At a glance")
         m1, m2, m3 = st.columns(3)
         with m1:
             st.metric("Cycle day", f"{cd} / {clen}")
@@ -852,8 +1047,18 @@ def page_cycle():
         )
         st.markdown("</div>", unsafe_allow_html=True)
 
-        st.markdown("<div class='fit-card'>", unsafe_allow_html=True)
-        st.markdown("<div class='section-title'>Phase map</div>", unsafe_allow_html=True)
+        st.markdown("<br>", unsafe_allow_html=True)
+
+        st.markdown("""
+<div style="
+    padding: 25px;
+    border-radius: 20px;
+    background: linear-gradient(135deg, #1e1b4b, #312e81);
+    text-align: center;
+    margin-top: 20px;
+">
+""", unsafe_allow_html=True)
+        st.markdown("## Phase map")
         for phase_k, pinfo in CYCLE_PHASES.items():
             is_current = phase_k == pk
             border_style = f"border-left: 3px solid {pinfo['color']};"
@@ -885,13 +1090,11 @@ def page_cycle():
         st.markdown(
             f"""
 <div style="
-    padding: 1.6rem 1.35rem;
+    padding: 25px;
     border-radius: 20px;
-    background: linear-gradient(145deg, #1e1b4b 0%, #312e81 55%, #1e1b4b 100%);
+    background: linear-gradient(135deg, #1e1b4b, #312e81);
     text-align: center;
-    margin-top: 0;
-    border: 1px solid rgba(199, 210, 254, 0.12);
-    box-shadow: 0 18px 40px rgba(0,0,0,0.35);
+    margin-top: 20px;
 ">
     <div style="font-size:3.2rem;line-height:1;margin-bottom:0.35rem;">{cycle_info["emoji"]}</div>
     <h2 style="color:{ui_color};margin:0 0 0.35rem 0;font-size:1.65rem;font-weight:800;
@@ -912,13 +1115,20 @@ def page_cycle():
             unsafe_allow_html=True,
         )
 
-        st.markdown("<div style='margin:0.85rem 0 0.35rem 0;font-size:0.75rem;color:#8888aa'>Cycle progress</div>", unsafe_allow_html=True)
+        st.markdown("<br>", unsafe_allow_html=True)
+
+        st.markdown("<div style='margin:0.85rem 0 0.35rem 0;font-size:0.75rem;color:#8888aa;text-align:center;'>Cycle progress</div>", unsafe_allow_html=True)
         st.progress(cycle_progress_f)
         st.caption(f"{cycle_info['cycle_progress']}% through this cycle · next: **{cycle_info['next_phase']}** in **{cycle_info['days_to_next']}** days")
 
+        st.markdown("<br>", unsafe_allow_html=True)
+
         st.info(f"💜 **Insight:** {tip}")
 
+        st.markdown("<br>", unsafe_allow_html=True)
+
         # Phase tabs
+        st.markdown("## Diet & Workout Recommendations")
         tab1, tab2 = st.tabs(["🥗 Diet Recommendations", "🏋️ Workout Recommendations"])
         diet = cycle_info["diet"]
         workout = cycle_info["workout"]
@@ -961,25 +1171,19 @@ INDIAN_DIET_DATA = {
         "Breakfast": [
             ("Poha", 250),
             ("Upma", 300),
-            ("Oats", 200),
             ("Banana + Milk", 200),
-            ("Paratha + Curd", 350),
         ],
         "Lunch": [
             ("Roti + Dal + Sabzi", 500),
             ("Rice + Rajma", 550),
-            ("Khichdi + Curd", 450),
         ],
         "Dinner": [
             ("Roti + Sabzi", 400),
-            ("Vegetable Soup", 200),
-            ("Light Khichdi", 350),
+            ("Khichdi", 350),
         ],
         "Snacks": [
             ("Roasted Chana", 150),
             ("Peanuts", 180),
-            ("Fruit", 100),
-            ("Makhana", 120),
         ],
     },
     "Vegan": {
@@ -987,7 +1191,6 @@ INDIAN_DIET_DATA = {
             ("Poha", 250),
             ("Upma", 300),
             ("Fruit Bowl", 200),
-            ("Oats", 200),
         ],
         "Lunch": [
             ("Roti + Dal + Sabzi", 500),
@@ -1000,14 +1203,12 @@ INDIAN_DIET_DATA = {
         "Snacks": [
             ("Makhana", 120),
             ("Peanuts", 180),
-            ("Fruit", 100),
         ],
     },
     "Non-Vegetarian": {
         "Breakfast": [
             ("Boiled Eggs + Toast", 300),
             ("Omelette", 250),
-            ("Egg Sandwich", 350),
         ],
         "Lunch": [
             ("Chicken Curry + Roti", 600),
@@ -1045,12 +1246,13 @@ def page_diet():
     )
 
     diet_type = st.session_state.get("diet_type", "Vegetarian")
-    if diet_type not in INDIAN_DIET_DATA:
+    pcos_risk = bool(st.session_state.get("pcos_risk", False))
+
+    diet_data = INDIAN_DIET_DATA
+    if diet_type not in diet_data:
         diet_type = "Vegetarian"
         st.session_state.diet_type = diet_type
 
-    pcos_risk_flag = bool(st.session_state.get("pcos_risk", False))
-    pcos_risk = pcos_risk_flag or _diet_pcos_risk_active()
     phase_diet = cycle_info["diet"]
     phase_cal_suggest = int(phase_diet.get("calories", 2000))
 
@@ -1102,7 +1304,7 @@ def page_diet():
     if "extra_food" not in st.session_state:
         st.session_state.extra_food = []
 
-    selected_diet = INDIAN_DIET_DATA[st.session_state.diet_type]
+    selected_diet = diet_data[diet_type]
     total_items = 0
     checked_items = 0
     total_calories = 0
@@ -1122,12 +1324,19 @@ def page_diet():
             st.markdown(f"<div style='height:0.75rem'></div>", unsafe_allow_html=True)
             st.subheader(f"{emoji} {meal}")
 
-            for idx, (food, cal) in enumerate(items):
-                total_items += 1
-                key = f"diet_chk_{st.session_state.diet_type}_{meal}_{idx}"
-                if st.checkbox(f"{food} ({cal} kcal)", key=key):
+            for food, cal in items:
+                key = f"{meal}_{food}"
+                checked = st.checkbox("", key=key)
+                if checked:
+                    st.markdown(
+                        f"<s>{food} ({cal} kcal)</s> ✅ Done!",
+                        unsafe_allow_html=True,
+                    )
                     checked_items += 1
                     total_calories += cal
+                else:
+                    st.write(f"{food} ({cal} kcal)")
+                total_items += 1
 
         progress = checked_items / total_items if total_items > 0 else 0
         st.markdown("<div style='margin-top:1rem'></div>", unsafe_allow_html=True)
@@ -1135,16 +1344,36 @@ def page_diet():
         st.progress(progress)
         st.caption(f"{checked_items} of {total_items} items completed")
 
+        meal_calories = {}
+        for meal, items in selected_diet.items():
+            meal_total = 0
+            for food, cal in items:
+                if st.session_state.get(f"{meal}_{food}"):
+                    meal_total += cal
+            meal_calories[meal] = meal_total
+
+        if any(meal_calories.values()):
+            fig = px.pie(
+                names=list(meal_calories.keys()),
+                values=list(meal_calories.values()),
+                title="Calorie Distribution (Today)",
+            )
+            fig.update_layout(
+                paper_bgcolor="rgba(0,0,0,0)",
+                font=dict(color="white"),
+            )
+            st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False})
+
         if checked_items == total_items and total_items > 0:
             st.markdown(
                 """
     <div style='background:rgba(34,197,94,0.15); padding:20px; border-radius:12px; text-align:center;
                 border:1px solid rgba(34,197,94,0.35); margin-top:0.75rem;'>
 
-    <h3 style='margin:0 0 0.5rem 0;color:#86efac;'>🎉 Today's goal accomplished!</h3>
+    <h3 style='margin:0 0 0.5rem 0;color:#86efac;'>🎉 Today's Goal Accomplished!</h3>
 
     <p style='color:#aaa;margin:0;line-height:1.5;'>
-    Great job! You logged every item on your plan today 💪
+    Great job! You completed your full diet plan today 💪
     </p>
 
     </div>
@@ -1189,6 +1418,18 @@ def page_diet():
         with m2:
             st.metric("Remaining", f"{remaining} kcal")
 
+        fig2 = px.bar(
+            x=["Consumed", "Remaining"],
+            y=[total_calories, max(remaining, 0)],
+            title="Calories Overview",
+        )
+        fig2.update_layout(
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(0,0,0,0)",
+            font=dict(color="white"),
+        )
+        st.plotly_chart(fig2, use_container_width=True, config={"displayModeBar": False})
+
         if pcos_risk:
             st.warning("⚠️ PCOS risk detected — see tailored food guidance below.")
             st.markdown(
@@ -1196,11 +1437,11 @@ def page_diet():
     <div style='background:rgba(168,85,247,0.15); padding:20px; border-radius:12px;
                 border:1px solid rgba(168,85,247,0.35); margin-top:0.35rem;'>
 
-    <h4 style='margin:0 0 0.5rem 0;color:#e9d5ff;'>Recommended for you</h4>
+    <h4 style='margin:0 0 0.5rem 0;color:#e9d5ff;'>⚠️ PCOS Care Recommendation</h4>
 
     <p style='color:#aaa;line-height:1.55;font-size:0.9rem;margin:0;'>
     ✔ Low glycemic foods (dal, oats, vegetables)<br>
-    ✔ High protein (eggs, paneer, legumes — match your diet type)<br>
+    ✔ High protein (eggs, paneer, legumes)<br>
     ✔ Avoid sugar & processed food<br>
     ✔ Healthy fats (nuts, seeds)
     </p>
@@ -1379,6 +1620,12 @@ def page_workout():
     )
 
     phase_workout = cycle_info["workout"]
+    energy_default = int(
+        st.session_state.get(
+            "energy_score",
+            st.session_state.get("energy_level", 5),
+        )
+    )
 
     col_e1, col_e2 = st.columns([3, 1])
     with col_e1:
@@ -1386,10 +1633,11 @@ def page_workout():
             "⚡ How's your energy today? (1–10)",
             1,
             10,
-            st.session_state.energy_level,
+            energy_default,
             help="Your workout list updates instantly based on this score",
         )
         st.session_state.energy_level = energy
+        st.session_state.energy_score = energy
     with col_e2:
         intensity_color = "#34d399" if energy >= 8 else ("#f59e0b" if energy >= 4 else "#f87171")
         st.markdown(
@@ -1434,33 +1682,35 @@ def page_workout():
 
         n_plan = len(energy_plan)
         for i, (ex_name, duration, ex_type) in enumerate(energy_plan):
-            chk_key = f"wo_chk_{band_key}_{i}"
-            col_check, col_info = st.columns([1, 10])
-            with col_check:
+            chk_key = f"workout_{ex_name}"
+            col_chk, col_lbl = st.columns([1, 12])
+            with col_chk:
                 done = st.checkbox("", key=chk_key)
-            with col_info:
-                c = type_colors.get(ex_type, "#8888aa")
-                ico = type_icons.get(ex_type, "🏃")
-                opacity = "0.55" if done else "1"
-                text_dec = "line-through" if done else "none"
-                st.markdown(
-                    f"""
-                <div style='opacity:{opacity};transition:opacity 0.2s'>
-                    <div style='display:flex;align-items:center;gap:8px;flex-wrap:wrap'>
-                        <span style='font-weight:600;text-decoration:{text_dec}'>{ico} {ex_name}</span>
-                        <span style='background:{c}20;color:{c};font-size:0.7rem;font-weight:600;
-                                     padding:2px 10px;border-radius:100px'>{ex_type}</span>
-                        {"<span style='color:#34d399;font-size:0.8rem'>✅ Done!</span>" if done else ""}
-                    </div>
-                    <div style='font-size:0.8rem;color:#8888aa'>⏱️ {duration}</div>
-                </div>
-                """,
-                    unsafe_allow_html=True,
-                )
+            with col_lbl:
+                if done:
+                    st.markdown(
+                        f"<s>{type_icons.get(ex_type, '🏃')} {ex_name} ({duration})</s> ✅ Done!",
+                        unsafe_allow_html=True,
+                    )
+                else:
+                    st.markdown(f"{type_icons.get(ex_type, '🏃')} {ex_name} ({duration})")
             if done:
                 total_done += 1
 
         pct = int(total_done / n_plan * 100) if n_plan else 0
+        workout_data = {"Completed": total_done, "Remaining": max(n_plan - total_done, 0)}
+        if n_plan > 0:
+            fig3 = px.pie(
+                names=list(workout_data.keys()),
+                values=list(workout_data.values()),
+                title="Workout Completion",
+            )
+            fig3.update_layout(
+                paper_bgcolor="rgba(0,0,0,0)",
+                font=dict(color="white"),
+            )
+            st.plotly_chart(fig3, use_container_width=True, config={"displayModeBar": False})
+
         st.markdown(
             f"""
         <div style='margin-top:1rem'>
@@ -1488,6 +1738,17 @@ def page_workout():
         st.markdown("</div>", unsafe_allow_html=True)
 
     with col2:
+        # Calories from workout
+        st.markdown(f"""
+        <div class='fit-card'>
+            <div class='section-title'>🔥 Estimated Burn</div>
+            <div style='font-size:2rem;font-weight:700;color:#f59e0b'>
+                {180 + energy * 30} <span style='font-size:1rem;color:#8888aa'>kcal</span>
+            </div>
+            <div style='font-size:0.8rem;color:#8888aa'>Based on energy level {energy}/10</div>
+        </div>
+        """, unsafe_allow_html=True)
+        st.markdown("<div style='height:1rem'></div>", unsafe_allow_html=True)
         st.markdown("<div class='fit-card'>", unsafe_allow_html=True)
         st.markdown("### ⏱ Workout timer", unsafe_allow_html=True)
         st.caption("Start, pause, and reset — timer state is separate from your exercise checkboxes.")
@@ -1519,56 +1780,13 @@ def page_workout():
                         st.session_state.wo_timer_start_ts
                     )
                     st.session_state.wo_timer_running = False
-                    st.rerun()
         with tc3:
             if st.button("🔁 Reset", key="wo_timer_reset", use_container_width=True):
                 st.session_state.wo_timer_running = False
                 st.session_state.wo_timer_start_ts = 0.0
                 st.session_state.wo_timer_elapsed = 0.0
-                st.rerun()
 
         st.markdown("</div>", unsafe_allow_html=True)
-
-        # Weekly plan overview
-        st.markdown("<div class='fit-card'>", unsafe_allow_html=True)
-        st.markdown("<div class='section-title'>📅 Weekly Overview</div>", unsafe_allow_html=True)
-
-        days_data = [
-            ("Mon", "Yoga", "#c084fc"),
-            ("Tue", "HIIT", "#60a5fa"),
-            ("Wed", "Strength", "#f472b6"),
-            ("Thu", "Run", "#60a5fa"),
-            ("Fri", "Pilates", "#34d399"),
-            ("Sat", "Full Body", "#f472b6"),
-            ("Sun", "Rest", "#8888aa"),
-        ]
-        today_dow = date.today().weekday()  # 0=Mon
-        for i, (day, activity, color) in enumerate(days_data):
-            is_today = i == today_dow
-            bg = f"background:{color}15;border:1px solid {color}44;" if is_today else "background:#1e1e2a;border:1px solid rgba(255,255,255,0.05);"
-            st.markdown(f"""
-            <div style='{bg}border-radius:10px;padding:0.6rem 0.9rem;margin-bottom:0.5rem;
-                         display:flex;justify-content:space-between;align-items:center;'>
-                <div>
-                    <span style='font-weight:{"700" if is_today else "500"};font-size:0.85rem'>{day}</span>
-                    {"<span style='font-size:0.7rem;color:#c084fc;margin-left:6px'>Today</span>" if is_today else ""}
-                </div>
-                <span style='font-size:0.8rem;color:{color if is_today else "#8888aa"}'>{activity}</span>
-            </div>
-            """, unsafe_allow_html=True)
-
-        st.markdown("</div>", unsafe_allow_html=True)
-
-        # Calories from workout
-        st.markdown(f"""
-        <div class='fit-card'>
-            <div class='section-title'>🔥 Estimated Burn</div>
-            <div style='font-size:2rem;font-weight:700;color:#f59e0b'>
-                {180 + energy * 30} <span style='font-size:1rem;color:#8888aa'>kcal</span>
-            </div>
-            <div style='font-size:0.8rem;color:#8888aa'>Based on energy level {energy}/10</div>
-        </div>
-        """, unsafe_allow_html=True)
 
     _render_workout_progress_charts()
 
@@ -1727,7 +1945,7 @@ def page_ai_coach():
         <div style='background:rgba(251,191,36,0.1);border:1px solid rgba(251,191,36,0.3);
                     border-radius:12px;padding:1rem 1.2rem;margin-bottom:1rem;font-size:0.87rem;'>
             ⚠️ <strong>OpenAI API Key required</strong> for live AI responses.
-            Add your key in the sidebar (🔑 OpenAI API Key section).
+            Configure your key securely on the backend/server side.
             You'll still see example responses below.
         </div>
         """, unsafe_allow_html=True)
@@ -1777,8 +1995,12 @@ def page_ai_coach():
             default_msg = st.session_state._quick_prompt
             del st.session_state._quick_prompt
 
-        user_msg = st.text_input("Message", value=default_msg, placeholder="Ask me anything about your health...",
-                                 label_visibility="collapsed", key="chat_input")
+        user_msg = st.text_input(
+            "Message",
+            value=default_msg,
+            placeholder="Ask me anything about your health...",
+            key="chat_input",
+        )
 
     with col_send:
         send_clicked = st.button("Send 💬", use_container_width=True)
@@ -1997,9 +2219,7 @@ elif nav == "📈 Analytics":
     page_analytics()
 
 # Footer
-st.markdown("""
-<div style='text-align:center;color:#8888aa;font-size:0.75rem;margin-top:3rem;padding-top:1rem;
-             border-top:1px solid rgba(255,255,255,0.05)'>
-    💜 FitCare AI · Built with Streamlit, FastAPI & OpenAI · Not a medical device
-</div>
-""", unsafe_allow_html=True)
+st.markdown(
+    "<div style='text-align: center; opacity: 0.7;'>💜 FitCare AI</div>",
+    unsafe_allow_html=True
+)
