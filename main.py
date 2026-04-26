@@ -1,6 +1,6 @@
 """
 main.py — FitCare AI FastAPI Backend
-Provides REST endpoints for PCOS prediction, diet plans, workouts, and AI chat.
+Provides REST endpoints for PCOD prediction, diet plans, workouts, and AI chat.
 
 Run with: uvicorn backend.main:app --reload --port 8000
 """
@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from typing import Optional
 from datetime import date
 
-from models import predict_pcos_risk
+from models import predict_pcod_risk
 from cycle_logic import get_cycle_phase, PHASE_DIET, PHASE_WORKOUT
 from recommendation import build_health_coach_system_prompt
 
@@ -35,7 +35,7 @@ app.add_middleware(
 
 # ─── Request / Response Models ────────────────────────────────────────────────
 
-class PCOSInput(BaseModel):
+class PCODInput(BaseModel):
     weight: float = Field(..., ge=30, le=200, description="Weight in kg")
     height: float = Field(..., ge=100, le=250, description="Height in cm")
     cycle_irregular: int = Field(..., ge=0, le=1)
@@ -81,14 +81,14 @@ def health():
     return {"status": "healthy"}
 
 
-@app.post("/predict-pcos")
-def predict_pcos(data: PCOSInput):
+@app.post("/predict-pcod")
+def predict_pcod(data: PCODInput):
     """
-    Predict PCOS risk using ML model.
+    Predict PCOD risk using ML model.
     Returns risk percentage, category, and recommendations.
     """
     try:
-        result = predict_pcos_risk(
+        result = predict_pcod_risk(
             weight=data.weight,
             height=data.height,
             cycle_irregular=data.cycle_irregular,
