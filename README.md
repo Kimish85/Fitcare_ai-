@@ -1,10 +1,10 @@
-# 💜 FitCare AI — Intelligent Health & Fitness Assistant
+# FitCare AI — Intelligent Health & Fitness Assistant
 
 A modern, AI-powered women's health & fitness dashboard built with Streamlit, FastAPI, and OpenAI.
 
 ---
 
-## 🚀 Quick Start
+##  Quick Start
 
 ### 1. Install Dependencies
 
@@ -34,12 +34,12 @@ The app opens at **http://localhost:8501**
 ## 🔑 AI Chat Setup
 
 1. Get an OpenAI API key from https://platform.openai.com
-2. In the app, expand **🔑 OpenAI API Key** in the sidebar
+2. In the app, expand ** OpenAI API Key** in the sidebar
 3. Paste your key — it's stored in session state only (never saved to disk)
 
 ---
 
-## 📁 Project Structure
+##  Project Structure
 
 ```
 fitcare/
@@ -61,7 +61,7 @@ fitcare/
 
 ---
 
-## ✨ Features
+## Features
 
 | Feature | Description |
 |---|---|
@@ -76,7 +76,7 @@ fitcare/
 
 ---
 
-## 🌐 Deployment
+##  Deployment
 
 ### Streamlit Cloud
 
@@ -92,11 +92,11 @@ fitcare/
 
 ---
 
-## ⚠️ Disclaimer
+## ⚠️Disclaimer
 
 FitCare AI is an educational tool only. The PCOS risk predictor is not a medical diagnostic tool.
 Always consult qualified healthcare professionals for medical advice.
 
 ---
 
-Built with 💜 using Streamlit · FastAPI · OpenAI · Scikit-learn · Plotly
+Built with  using Streamlit · FastAPI · OpenAI · Scikit-learn · Plotly
